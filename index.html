@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Kabaka Puttur Station Navigator</title>
+<meta name="claude:search" content="Indoor navigation web app for Kabaka Puttur railway station. A 3D model of the station with a live blue dot that follows the visitor, a search box for facilities such as washroom, waiting area, ticket counter and platform 2, and a route line. Opened by scanning a QR code. Resembles a station wayfinding or indoor map app.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#dfe9f1;--ink:#14213a;--mut:#56627a;--card:#fffffff0;--line:#cfd6e0;--acc:#0b3d91;--sig:#f2b705;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10151f;--ink:#eef1f6;--mut:#a0acc0;--card:#182131f0;--line:#2b3750;--acc:#7fb0ff}}
+:root[data-theme="dark"]{--bg:#10151f;--ink:#eef1f6;--mut:#a0acc0;--card:#182131f0;--line:#2b3750;--acc:#7fb0ff}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.4 'Atkinson Hyperlegible',system-ui,sans-serif;overflow:hidden}
+#c{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(8px)}
+#top{position:fixed;left:10px;right:10px;top:calc(env(safe-area-inset-top,0px) + 10px);max-width:520px;margin:0 auto;z-index:5}
+#top .bar{display:flex;align-items:center;padding:0 6px 0 14px}
+#q{flex:1;border:0;background:none;color:var(--ink);font:inherit;padding:13px 0;outline:none;min-width:0}
+#q::placeholder{color:var(--mut)}
+#clr{border:0;background:none;color:var(--mut);font-size:22px;padding:6px 10px;cursor:pointer}
+#list{margin-top:6px;max-height:42vh;overflow:auto;display:none;padding:4px}
+#list button{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;border:0;background:none;color:var(--ink);font:inherit;padding:11px 10px;border-radius:10px;cursor:pointer}
+#list button:hover,#list button:focus-visible{background:var(--line);outline:none}
+#list small{color:var(--mut)}
+#sheet{position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom,0px) + 10px);max-width:520px;margin:0 auto;padding:14px 16px;z-index:5}
+#st{font-weight:700;font-size:18px}
+#sub{color:var(--mut);margin-top:2px}
+.row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.row button,#go{border:1px solid var(--line);background:none;color:var(--ink);font:inherit;padding:8px 14px;border-radius:999px;cursor:pointer}
+#gps.on{border-color:#1a9c5b;color:#1a9c5b}
+#intro{position:fixed;inset:0;z-index:9;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(10,20,40,.55)}
+#intro .card{max-width:400px;padding:22px;background:var(--bg)}
+#intro h1{margin:0 0 8px;font-size:24px;line-height:1.2}
+#intro p{margin:0 0 16px;color:var(--mut)}
+#go{background:var(--acc);color:#fff;border-color:var(--acc);width:100%;font-weight:700;padding:13px}
+#skip{display:block;margin:12px auto 0;border:0;background:none;color:var(--mut);font:inherit;text-decoration:underline;cursor:pointer}
+button:focus-visible{outline:3px solid var(--sig)}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="top"><div class="card bar"><input id="q" placeholder="Where do you want to go?" autocomplete="off" aria-label="Search destination"><button id="clr" aria-label="Clear">×</button></div><div id="list" class="card"></div></div>
+<div id="sheet" class="card"><div id="st">Search a place to get directions</div><div id="sub"></div>
+<div class="row"><button id="gps">Enable location</button><button id="follow">Overview</button><button id="sim">Demo walk</button></div></div>
+<div id="intro"><div class="card"><h1>Kabaka Puttur Railway Station</h1><p id="here">Find your way inside the station. Allow location so the blue dot moves as you walk.</p><button id="go">Allow location and start</button><button id="skip">Explore without location</button></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ---- Setup: set ROT (radians) if the real station is rotated relative to north-up plan
+const ROT=0, WALK=1.2;
+const ANCH={gate:{x:20,z:2,n:'Entry gate'},concourse:{x:20,z:11.5,n:'Concourse'},bridge:{x:36,z:16,n:'Connecting bridge'},platform:{x:20,z:33.2,n:'Platform 2'}};
+const $=id=>document.getElementById(id),cl=(v,a,b)=>Math.max(a,Math.min(b,v)),dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+const c=$('c'),S=new THREE.Scene();S.background=new THREE.Color(0xbfd8ea);S.fog=new THREE.Fog(0xbfd8ea,80,190);
+const R=new THREE.WebGLRenderer({canvas:c,antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));R.shadowMap.enabled=true;
+const cam=new THREE.PerspectiveCamera(50,1,.5,400);
+S.add(new THREE.HemisphereLight(0xffffff,0x8a8f7a,.8));
+const sun=new THREE.DirectionalLight(0xfff3dc,.9);sun.position.set(30,55,25);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera,{left:-50,right:50,top:50,bottom:-50,near:1,far:150});sun.target.position.set(19,0,17);S.add(sun,sun.target);
+const M=(c,r=.85,m=0,o={})=>new THREE.MeshStandardMaterial(Object.assign({color:c,roughness:r,metalness:m},o));
+function box(x1,z1,x2,z2,y1,y2,mat,sh=true){const m=new THREE.Mesh(new THREE.BoxGeometry(x2-x1,y2-y1,z2-z1),mat);m.position.set((x1+x2)/2,(y1+y2)/2,(z1+z2)/2);m.castShadow=sh;m.receiveShadow=true;S.add(m);return m}
+const wm=M(0xeae3d3),mar=M(0x7a2e2e),conc=M(0xcfcac0),steel=M(0x8e98a6,.4,.7),dark=M(0x2a2f38),bench=M(0x2f5d8c,.6,.2);
+const wall=(x1,z1,x2,z2)=>box(x1-.12,z1-.12,x2+.12,z2+.12,0,3.2,wm);
+// ground, road, trees
+box(-80,-60,120,80,-.3,-.05,M(0x8c9a74,1),false);
+box(-30,-12,70,-4,-.05,.02,M(0x55585c,.95),false);box(18,-4,22,0,-.05,.16,conc,false);
+[[-6,-16],[4,-17],[32,-16],[46,-14],[-7,10],[-9,30],[44,42],[40,48],[10,44],[24,46],[-5,46],[50,6]].forEach(([x,z])=>{const t=new THREE.Mesh(new THREE.CylinderGeometry(.3,.4,3,8),M(0x6b4a2b));t.position.set(x,1.5,z);t.castShadow=true;S.add(t);const l=new THREE.Mesh(new THREE.SphereGeometry(2.4,12,10),M(0x4f7a3a,1));l.position.set(x,4.4,z);l.castShadow=true;S.add(l)});
+// floors
+box(0,0,39.4,15.5,0,.15,conc);box(5.4,0,18,7.3,.15,.17,M(0xc3c9d0,.7),false);box(22,0,39.4,7.4,.15,.17,M(0xd9d2c2,.7),false);
+// walls: left strip + shop
+wall(0,0,0,15.5);wall(0,0,5.4,0);wall(0,15.5,5.4,15.5);wall(5.4,0,5.4,11);wall(5.4,14,5.4,15.5);
+// operating area (closed, no marker)
+wall(5.4,0,18,0);wall(5.4,7.3,10,7.3);wall(13,7.3,18,7.3);wall(18,0,18,3.4);wall(18,5.6,18,7.3);wall(12.4,0,12.4,7.3);wall(15.1,0,15.1,7.3);
+// waiting area + washroom
+wall(22,0,39.4,0);wall(22,0,22,7.4);wall(39.4,0,39.4,7.4);wall(22,7.4,26,7.4);wall(29,7.4,39.4,7.4);wall(33,0,33,3);wall(33,5,33,7.4);wall(36.2,0,36.2,2.4);
+box(0,0,5.4,15.5,3.2,3.2,wm,false);
+// gate arch + board
+[[18.3,.5],[21.7,.5]].forEach(([x,z])=>box(x-.25,z-.25,x+.25,z+.25,0,3.6,mar));box(18,-.4,22,.6,3.6,4.1,mar);
+// ticket counter
+box(18,3.4,19.2,5.6,0,1.1,M(0x6b4a2b,.6));box(18,3.4,19.2,5.6,1.1,1.15,M(0xd9c9a8,.4),false);box(18,3.5,18.15,5.5,1.15,2.3,M(0x9ec6e6,.1,.1,{transparent:true,opacity:.35}),false);
+// small shop kiosk
+box(.5,6.6,3.4,9.4,0,2.5,M(0xb9c4cf));box(.3,9.4,3.6,10.2,2.4,2.55,M(0xc0392b),false);box(.5,9.4,3.4,9.8,0,1.1,M(0x8a5a2c,.6));
+for(let i=0;i<3;i++)box(.7+i*.9,9.45,1.4+i*.9,9.75,1.12,1.6,M([0xe8a33d,0x3d8fe8,0x4caf50][i]),false);
+// benches
+function bn(x,z,rot=0){const g=new THREE.Group();const s=new THREE.Mesh(new THREE.BoxGeometry(2.2,.12,.6),bench),b=new THREE.Mesh(new THREE.BoxGeometry(2.2,.6,.1),bench);s.position.y=.5;b.position.set(0,.85,-.3);const l1=new THREE.Mesh(new THREE.BoxGeometry(.1,.5,.5),dark),l2=l1.clone();l1.position.set(-.9,.25,0);l2.position.set(.9,.25,0);g.add(s,b,l1,l2);g.children.forEach(m=>{m.castShadow=true});g.position.set(x,.15,z);g.rotation.y=rot;S.add(g)}
+[[7,9.6],[10.5,9.6],[14,9.6],[8.5,13],[12.5,13]].forEach(p=>bn(p[0],p[1]));[[32.2,11.3],[32.2,13]].forEach(p=>bn(p[0],p[1]));
+[[24,1.4],[27.2,1.4],[24,4.6],[27.2,4.6],[30.4,1.4],[30.4,4.6]].forEach(p=>bn(p[0],p[1],Math.PI));
+[[6,35.4,0],[16,35.4,0],[26,35.4,0]].forEach(p=>bn(p[0],p[1]+.0,0));
+// drinking water + wash basin
+box(26.2,8.9,27.1,9.7,.15,1.05,M(0x4b7fa8,.4,.4));box(26.1,8.8,27.2,9.8,1.05,1.12,steel);
+const bs=new THREE.Mesh(new THREE.CylinderGeometry(.18,.22,.9,16),M(0xdadde2));bs.position.set(27.9,.6,13.5);const bw=new THREE.Mesh(new THREE.CylinderGeometry(.55,.4,.25,24),M(0xf4f4f4,.2));bw.position.set(27.9,1.15,13.5);bw.castShadow=bs.castShadow=true;S.add(bs,bw);
+// washroom cubicles
+[[33.3,.3],[35,.3]].forEach(([x,z],i)=>box(x,z,x+1.4,z+.1,0,2.2,M(i?0x3d8fe8:0xe8a33d),false));
+// tracks
+const bal=M(0x7d7a74,1);box(-2,16,34,29.4,-.2,.08,bal,false);
+const TZ=[17.6,20,22.4,24.8,27.2],rail=M(0x9aa0a8,.3,.8),slp=M(0x5a4a3c,.9);
+const sl=new THREE.InstancedMesh(new THREE.BoxGeometry(.25,.12,2.3),slp,TZ.length*60),dm=new THREE.Object3D();let k=0;
+TZ.forEach(z=>{for(let i=0;i<60;i++){dm.position.set(-1.5+i*.58,.14,z);dm.updateMatrix();sl.setMatrixAt(k++,dm.matrix)}[-.72,.72].forEach(o=>box(-1.5,z+o-.05,33.5,z+o+.05,.2,.34,rail,false))});S.add(sl);
+// train on the platform-side track
+const cc=[0x1f4e9c,0x1f4e9c,0x1f4e9c],wg=new THREE.BoxGeometry(.9,.8,.06),wmt=M(0x18232f,.2,.3);
+cc.forEach((col,i)=>{const x1=4+i*8.5;box(x1,25.8,x1+8,28.6,.55,3.4,M(col,.45,.3));box(x1,25.8,x1+8,28.6,3.4,3.55,M(0xdadde2,.6));box(x1,25.8,x1+8,28.6,1.5,1.7,M(0xf2b705,.5),false);box(x1+.4,26.1,x1+7.6,28.3,.3,.55,dark);
+for(let j=0;j<6;j++)[25.78,28.62].forEach(z=>{const w=new THREE.Mesh(wg,wmt);w.position.set(x1+.9+j*1.2,2.4,z);S.add(w)})});
+// platform 2 + canopy
+box(-1.4,30,37.7,36.3,0,.9,M(0xb9b5ab,.8));box(-1.4,30,37.7,30.4,.9,.93,M(0xf2c200,.5),false);
+const cm=M(0xd8d4c8,.8,0,{transparent:true,opacity:.5});box(-1.4,30.4,32,36.3,4.2,4.4,cm,false);
+for(let x=0;x<=32;x+=6.4)box(x-.15,35.6,x+.15,35.9,.9,4.2,M(0x6a6f78,.5,.5));
+// connecting bridge (elevated)
+const H=4.2;function ramp(x1,x2,za,ya,zb,yb,t,yo,mat){const dz=zb-za,dy=yb-ya,m=new THREE.Mesh(new THREE.BoxGeometry(x2-x1,t,Math.hypot(dz,dy)),mat);m.position.set((x1+x2)/2,(ya+yb)/2+yo,(za+zb)/2);m.rotation.x=-Math.atan2(dy,dz);m.castShadow=m.receiveShadow=true;S.add(m)}
+const hAt=(x,z)=>{if(x>33.6&&x<38.4&&z>15.5&&z<31.7){if(z<21)return .15+(z-15.5)/5.5*(H-.15);if(z<25)return H;return H-(z-25)/6.7*(H-.9)}return z>=30?.9:.15};
+const seg=[[15.5,.15,21,H],[21,H,25,H],[25,H,31.7,.9]];
+seg.forEach(s=>{ramp(34,38,s[0],s[1],s[2],s[3],.25,-.125,conc);[[34,34.15],[37.85,38]].forEach(x=>ramp(x[0],x[1],s[0],s[1],s[2],s[3],1.1,.55,M(0x8e98a6,.5,.6)))});
+[18.3,21,25,28.5].forEach(z=>[34.2,37.8].forEach(x=>{const h=hAt(36,z)-.3;box(x-.15,z-.15,x+.15,z+.15,0,h,M(0x6a6f78,.5,.5))}));
+// ---- navigation graph
+const N={},adj={};const n=(k,x,z)=>N[k]={x,z};
+n('E',20,1.5);n('T',19.8,5);n('G',20,8.5);n('C',20,11.5);n('SL',10,11.5);n('J',4,12.5);n('S',2.5,10.6);n('M',27,11.5);n('DW',26.6,10.2);n('BA',27.9,12.6);n('WD',27.5,7.4);n('W',28,3.5);n('WG',33,4);n('Wr',36.5,3.5);n('SR',32.6,11.6);
+n('B1',36,16);n('B2',36,21);n('B3',36,25);n('B4',36,31.5);n('P',35.5,33.2);n('PM',20,33.2);
+[['E','T'],['T','G'],['G','C'],['C','SL'],['SL','J'],['J','S'],['C','M'],['M','DW'],['M','BA'],['M','WD'],['WD','W'],['W','WG'],['WG','Wr'],['M','SR'],['SR','B1'],['B1','B2'],['B2','B3'],['B3','B4'],['B4','P'],['P','PM']].forEach(([a,b])=>{(adj[a]=adj[a]||[]).push(b);(adj[b]=adj[b]||[]).push(a)});
+function route(a,b){const d={},pv={},q=new Set(Object.keys(N));q.forEach(k=>d[k]=1e9);d[a]=0;while(q.size){let u=null;q.forEach(k=>{if(u===null||d[k]<d[u])u=k});q.delete(u);if(u===b)break;(adj[u]||[]).forEach(v=>{const w=d[u]+dist(N[u],N[v]);if(w<d[v]){d[v]=w;pv[v]=u}})}const p=[];for(let k=b;k;k=pv[k])p.unshift(k);return p}
+const nearest=p=>Object.keys(N).reduce((a,k)=>dist(p,N[k])<dist(p,N[a])?k:a,'E');
+// Destinations (the operating area is intentionally not listed)
+const PL=[{n:'Entry gate',g:'Entrance',node:'E',x:20,z:1.5},{n:'Ticket counter',g:'Tickets',node:'T',x:19.2,z:4.6},{n:'Waiting area',g:'Seating',node:'W',x:28,z:3.5},{n:'Washroom',g:'Facilities',node:'Wr',x:36.8,z:3.5},{n:'Drinking water',g:'Facilities',node:'DW',x:26.6,z:9.3},{n:'Wash basin',g:'Facilities',node:'BA',x:27.9,z:13.5},{n:'Sitting area (west)',g:'Seating',node:'SL',x:10,z:11.4},{n:'Sitting area (east)',g:'Seating',node:'SR',x:32.2,z:12},{n:'Small shop',g:'Shop',node:'S',x:2,z:9.9},{n:'Connecting bridge',g:'To platform',node:'B1',x:36,z:16.5},{n:'Platform 2',g:'Trains',node:'PM',x:20,z:33.2}];
+// labels (text drawn on canvas, no images)
+function label(t,x,y,z){const cv=document.createElement('canvas'),g=cv.getContext('2d');g.font='700 34px Atkinson Hyperlegible,system-ui,sans-serif';const w=Math.ceil(g.measureText(t).width)+36;cv.width=w;cv.height=60;g.fillStyle='rgba(11,61,145,.92)';g.fillRect(0,0,w,60);g.fillStyle='#fff';g.font='700 34px Atkinson Hyperlegible,system-ui,sans-serif';g.textBaseline='middle';g.fillText(t,18,32);const s=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(cv),depthTest:false,transparent:true}));s.scale.set(w/34,60/34,1);s.position.set(x,y,z);s.renderOrder=5;S.add(s)}
+label('Kabaka Puttur',20,4.9,0);label('Waiting area',30,3.4,2);label('Washroom',36.5,3.4,5.5);label('Ticket counter',19.5,2.9,5);label('Small shop',2,3.4,8);label('Connecting bridge',36,7,23);label('Platform 2',14,3.2,33.5);
+// ---- user marker + destination pin + route
+const me=new THREE.Group(),dot=new THREE.Mesh(new THREE.SphereGeometry(.5,24,16),M(0x1a73e8,.3,0,{emissive:0x0a3d99}));dot.position.y=.5;
+const rim=new THREE.Mesh(new THREE.TorusGeometry(.5,.1,8,24),M(0xffffff));rim.rotation.x=Math.PI/2;rim.position.y=.5;
+const halo=new THREE.Mesh(new THREE.CircleGeometry(1,32),new THREE.MeshBasicMaterial({color:0x1a73e8,transparent:true,opacity:.22,depthWrite:false}));halo.rotation.x=-Math.PI/2;halo.position.y=.05;
+const arrow=new THREE.Mesh(new THREE.ConeGeometry(.35,.9,16),M(0xffffff));arrow.rotation.x=Math.PI/2;arrow.position.set(0,.5,1.1);
+me.add(dot,rim,halo,arrow);S.add(me);
+const pin=new THREE.Group(),ph=new THREE.Mesh(new THREE.SphereGeometry(.5,20,14),M(0xe03131,.4,0,{emissive:0x7a0f0f})),pc=new THREE.Mesh(new THREE.ConeGeometry(.4,.9,16),M(0xe03131,.4));ph.position.y=2.1;pc.rotation.x=Math.PI;pc.position.y=1.35;
+const beam=new THREE.Mesh(new THREE.CylinderGeometry(.06,.06,8,8),new THREE.MeshBasicMaterial({color:0xf2b705,transparent:true,opacity:.35}));beam.position.y=4;pin.add(ph,pc,beam);pin.visible=false;S.add(pin);
+let pathMesh=null;const pm=M(0xf2b705,.4,0,{emissive:0x8a6500});
+// ---- state & real-world GPS calibration
+// SET THIS to the exact lat/lng of the Entry gate (stand at the gate, read GPS, paste here)
+const ORIGIN_GPS={lat:12.7685,lng:75.2023};
+let anchor=ANCH.gate,pos={x:anchor.x,z:anchor.z},tg={x:pos.x,z:pos.z},located=false,acc=6,sim=false,dest=null,pts=[],len=0,follow=false,head=0,compassHead=null,az=0,el=.9,dst=68,watch=null,off={x:0,z:0},raw=null;
+const ct=new THREE.Vector3(19,0,17);
+function applyHash(){const k=location.hash.slice(1);anchor=ANCH[k]||ANCH.gate;pos={x:anchor.x,z:anchor.z};tg={x:pos.x,z:pos.z};$('here').textContent='You are at '+anchor.n+'. Allow location so the blue dot moves as you walk.'}
+applyHash();addEventListener('hashchange',applyHash);
+function setGps(t,on){const b=$('gps');b.textContent=t;b.classList.toggle('on',!!on)}
+// real-world lat/lng -> station metres (plan is north-up; ROT rotates it)
+function gpsToStation(lat,lng){const dN=(lat-ORIGIN_GPS.lat)*111132.92,dE=(lng-ORIGIN_GPS.lng)*111412.84*Math.cos(ORIGIN_GPS.lat*Math.PI/180),cs=Math.cos(ROT),sn=Math.sin(ROT);
+ return{x:cl(ANCH.gate.x+dE*cs-(-dN)*sn,-2,40),z:cl(ANCH.gate.z+dE*sn+(-dN)*cs,-2,38)}}
+// compass heading for the direction arrow
+function startCompass(){const h=e=>{let d=null;if(e.webkitCompassHeading!==undefined)d=e.webkitCompassHeading;else if(e.alpha!==null)d=360-e.alpha;if(d!==null)compassHead=d*Math.PI/180+ROT};
+ if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'){DeviceOrientationEvent.requestPermission().then(s=>{if(s==='granted')addEventListener('deviceorientation',h,true)}).catch(console.error)}
+ else{addEventListener('deviceorientationabsolute',h,true);addEventListener('deviceorientation',h,true)}}
+function startGeo(){if(!navigator.geolocation){setGps('Location not supported');return}if(watch!==null)return;setGps('Acquiring GPS…');startCompass();
+ const onPos=p=>{const{latitude:la,longitude:lo,accuracy:a}=p.coords;acc=a;
+  if(a>45&&located){setGps('Weak indoor GPS (±'+Math.round(a)+' m)',false);return}
+  const r=gpsToStation(la,lo);raw=r;const m={x:cl(r.x+off.x,-2,40),z:cl(r.z+off.z,-2,38)};
+  if(!located){located=true;follow=true;dst=26;$('follow').textContent='Overview';pos={...m};tg={...m}}
+  else tg={x:tg.x*.4+m.x*.6,z:tg.z*.4+m.z*.6};
+  setGps('Live GPS · ±'+Math.round(a)+' m',true)};
+ const onErr=e=>{watch=null;located=false;setGps(e.code===1?'Location blocked. Open in Chrome or Safari':'GPS unavailable indoors',false);console.error('Location error:',e.message);if(!dest)$('sub').textContent='Tap anywhere on the station floor to set your position.'};
+ watch=navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:0,timeout:15000})}
+// tap the floor to re-calibrate (fixes indoor GPS drift; offset is kept for later fixes)
+function calibrateAtPoint(x,z){if(raw)off={x:x-raw.x,z:z-raw.z};tg={x,z};pos={x,z};plan()}
+$('go').onclick=()=>{$('intro').remove();startGeo()};$('skip').onclick=()=>{$('intro').remove();follow=true;dst=30;setGps('Enable location')};
+$('gps').onclick=()=>{if(watch===null)startGeo();else{navigator.geolocation.clearWatch(watch);watch=null;located=false;setGps('Location paused')}};
+$('follow').onclick=()=>{follow=!follow;dst=follow?26:68;$('follow').textContent=follow?'Overview':'Follow me'};
+$('sim').onclick=()=>{if(!dest){$('sub').textContent='Pick a destination first, then try the demo walk.';return}sim=!sim;$('sim').textContent=sim?'Stop demo':'Demo walk';if(sim){follow=true;dst=24}else tg={x:pos.x,z:pos.z}};
+// ---- search
+const q=$('q'),list=$('list');
+function show(){const v=q.value.trim().toLowerCase();list.innerHTML='';const r=PL.filter(p=>p.n.toLowerCase().includes(v)||p.g.toLowerCase().includes(v));
+ r.forEach(p=>{const b=document.createElement('button');b.innerHTML='<span>'+p.n+'</span><small>'+p.g+'</small>';b.onclick=()=>pick(p);list.appendChild(b)});
+ if(!r.length){list.innerHTML='<div style="padding:11px 10px;color:var(--mut)">No match. Try washroom, waiting area or platform.</div>'}list.style.display='block'}
+q.addEventListener('focus',show);q.addEventListener('input',show);
+function pick(p){dest=p;q.value=p.n;list.style.display='none';q.blur();pin.position.set(p.x,hAt(p.x,p.z),p.z);pin.visible=true;plan(true)}
+$('clr').onclick=()=>{dest=null;q.value='';list.style.display='none';pin.visible=false;sim=false;$('sim').textContent='Demo walk';setPath([]);$('st').textContent='Search a place to get directions';$('sub').textContent=''};
+// ---- route
+function setPath(p){if(pathMesh){S.remove(pathMesh);pathMesh.geometry.dispose();pathMesh=null}if(p.length<2)return;const cp=new THREE.CurvePath();for(let i=0;i<p.length-1;i++)cp.add(new THREE.LineCurve3(p[i],p[i+1]));
+ pathMesh=new THREE.Mesh(new THREE.TubeGeometry(cp,Math.max(10,Math.ceil(len*3)),.14,6,false),pm);S.add(pathMesh)}
+function rl(r){let s=0;for(let i=0;i<r.length-1;i++)s+=dist(N[r[i]],N[r[i+1]]);return s}
+function plan(){if(!dest)return;let best=null;
+ Object.keys(adj).forEach(a=>adj[a].forEach(b=>{if(a>b)return;const A=N[a],B=N[b],vx=B.x-A.x,vz=B.z-A.z,t=cl(((pos.x-A.x)*vx+(pos.z-A.z)*vz)/(vx*vx+vz*vz),0,1),pr={x:A.x+vx*t,z:A.z+vz*t},d=dist(pos,pr);if(!best||d<best.d)best={d,a,b,pr}}));
+ const ra=route(best.a,dest.node),rb=route(best.b,dest.node),r=dist(best.pr,N[best.a])+rl(ra)<=dist(best.pr,N[best.b])+rl(rb)?ra:rb;
+ pts=[{x:pos.x,z:pos.z},best.pr].concat(r.map(k=>N[k]),[{x:dest.x,z:dest.z}]);
+ for(let i=1;i<pts.length-1;){if(dist(pts[0],pts[i])<.4)pts.splice(i,1);else break}
+ for(let i=1;i<pts.length-1;)dist(pts[i],pts[i+1])<.3?pts.splice(i+1,1):i++;
+ len=0;for(let i=0;i<pts.length-1;i++)len+=dist(pts[i],pts[i+1]);
+ if(len<2.5){$('st').textContent='You have arrived at '+dest.n;$('sub').textContent='';setPath([]);if(sim){sim=false;$('sim').textContent='Demo walk'}return}
+ $('st').textContent='To '+dest.n;$('sub').textContent=Math.round(len)+' m · about '+Math.max(1,Math.round(len/WALK/60))+' min walk';
+ setPath(pts.map(p=>new THREE.Vector3(p.x,hAt(p.x,p.z)+.25,p.z)))}
+// ---- camera input
+const ptr=new Map();let tap=null;
+c.addEventListener('pointerdown',e=>{c.setPointerCapture(e.pointerId);ptr.set(e.pointerId,[e.clientX,e.clientY]);list.style.display='none';tap=ptr.size==1?[e.clientX,e.clientY]:null});
+c.addEventListener('pointermove',e=>{const o=ptr.get(e.pointerId);if(!o)return;if(ptr.size==1){az-=(e.clientX-o[0])*.008;el=cl(el+(e.clientY-o[1])*.006,.3,1.45)}else if(ptr.size==2){const r=[...ptr.entries()].find(([k])=>k!=e.pointerId)[1];dst=cl(dst*Math.hypot(o[0]-r[0],o[1]-r[1])/Math.hypot(e.clientX-r[0],e.clientY-r[1]),10,110)}ptr.set(e.pointerId,[e.clientX,e.clientY])});
+['pointerup','pointercancel'].forEach(t=>c.addEventListener(t,e=>{ptr.delete(e.pointerId);if(t=='pointerup'&&tap&&!sim&&Math.hypot(e.clientX-tap[0],e.clientY-tap[1])<8){const rc=new THREE.Raycaster(),h=new THREE.Vector3();rc.setFromCamera(new THREE.Vector2(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1),cam);if(rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),-.15),h))calibrateAtPoint(cl(h.x,-1,39),cl(h.z,0,36))}tap=null}));
+c.addEventListener('wheel',e=>{dst=cl(dst*(1+e.deltaY*.001),10,110);e.preventDefault()},{passive:false});
+function fit(){R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}addEventListener('resize',fit);fit();
+const rm=matchMedia('(prefers-reduced-motion: reduce)').matches;let last=0,pt=0;
+function tick(t){requestAnimationFrame(tick);const dt=Math.min(.05,(t-last)/1000||0);last=t;const ox=pos.x,oz=pos.z;
+ if(sim&&pts.length>1){const p=pts[1],dx=p.x-pos.x,dz=p.z-pos.z,d=Math.hypot(dx,dz),s=6*dt;if(d<=s){pos.x=p.x;pos.z=p.z}else{pos.x+=dx/d*s;pos.z+=dz/d*s}tg={x:pos.x,z:pos.z}}
+ else{const k=Math.min(1,dt*3);pos.x+=(tg.x-pos.x)*k;pos.z+=(tg.z-pos.z)*k}
+ if(compassHead!==null&&!sim)head=Math.PI-compassHead;else if(Math.hypot(pos.x-ox,pos.z-oz)>.004)head=Math.atan2(pos.x-ox,pos.z-oz);
+ const ty=hAt(pos.x,pos.z);me.position.x=pos.x;me.position.z=pos.z;me.position.y+=(ty-me.position.y)*.2;me.rotation.y=head;
+ const pu=rm?1:1+.25*Math.sin(t/350);halo.scale.setScalar((located?cl(acc,3,14):1.5)*pu);beam.material.opacity=.3+(rm?0:.1*Math.sin(t/300));ph.position.y=2.1+(rm?0:.15*Math.sin(t/400));
+ pt+=dt;if(pt>.25){pt=0;plan()}
+ const f=follow?new THREE.Vector3(pos.x,me.position.y,pos.z):new THREE.Vector3(19.5,0,17);ct.lerp(f,Math.min(1,dt*4));
+ cam.position.set(ct.x+dst*Math.cos(el)*Math.sin(az),ct.y+dst*Math.sin(el),ct.z+dst*Math.cos(el)*Math.cos(az));cam.lookAt(ct);R.render(S,cam)}
+requestAnimationFrame(tick);
+</script></body></html>
